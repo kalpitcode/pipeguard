@@ -72,6 +72,18 @@ def test_non_workflow_yaml_is_skipped_in_plain_folders(tmp_path, capsys):
     assert "1 YAML file(s) skipped" in capsys.readouterr().out
 
 
+def test_oversized_file_is_refused(repo, capsys):
+    (repo / "ci.yml").write_text(CLEAN + "#" * 1_100_000)
+    assert main([]) == 2
+    assert "too large" in capsys.readouterr().out
+
+
+def test_report_that_cannot_be_saved(repo, tmp_path, capsys):
+    (repo / "ci.yml").write_text(CLEAN)
+    assert main(["--output", str(tmp_path / "missing" / "out.txt")]) == 2
+    assert "cannot write report" in capsys.readouterr().err
+
+
 def test_missing_and_empty_targets(tmp_path):
     assert main([str(tmp_path / "missing")]) == 2
     assert main([str(tmp_path)]) == 2

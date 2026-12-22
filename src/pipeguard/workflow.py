@@ -17,6 +17,9 @@ from pathlib import Path
 
 import yaml
 
+# Real workflows are far smaller. The limit stops a huge file from tying up a scan.
+MAX_BYTES = 1_000_000
+
 
 class WorkflowError(Exception):
     """The file could not be read or parsed."""
@@ -157,6 +160,8 @@ def parse(source: str, path: str = "<string>") -> Workflow:
 
 def load(path: Path, display_path: str | None = None) -> Workflow:
     try:
+        if path.stat().st_size > MAX_BYTES:
+            raise WorkflowError(f"file is too large (limit {MAX_BYTES:,} bytes)")
         source = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError) as error:
         raise WorkflowError(f"cannot read file: {error}") from error

@@ -46,6 +46,13 @@ def test_scores_count_hits_false_alarms_and_misses(labels, tmp_path):
     assert "- one.yml PG001: miss" in text
 
 
+def test_results_name_the_version(labels, tmp_path):
+    labels.write_text("file,rule,vulnerable,notes\none.yml,PG003,yes,\n")
+    output = tmp_path / "results.md"
+    score.score(tmp_path, labels, output)
+    assert f"## PipeGuard {score.__version__}" in output.read_text()
+
+
 def test_false_alarm_is_counted(labels, tmp_path):
     labels.write_text("file,rule,vulnerable,notes\none.yml,PG003,no,\n")
     output = tmp_path / "results.md"

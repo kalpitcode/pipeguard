@@ -18,6 +18,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from pipeguard import __version__
 from pipeguard.rules import RULES, scan
 from pipeguard.workflow import WorkflowError, load
 
@@ -98,6 +99,11 @@ def find_zizmor() -> str | None:
     return shutil.which("zizmor", path=str(Path(sys.executable).parent)) or shutil.which("zizmor")
 
 
+def zizmor_version(executable: str) -> str:
+    done = subprocess.run([executable, "--version"], capture_output=True, encoding="utf-8")  # noqa: S603
+    return done.stdout.strip() or "zizmor (unknown version)"
+
+
 def run_zizmor(executable: str, path: Path) -> set[str]:
     command = [executable, "--offline", "--no-config", "--no-progress", "--format=json", str(path)]
     done = subprocess.run(command, capture_output=True, encoding="utf-8")  # noqa: S603
@@ -141,14 +147,14 @@ def score(folder: Path, labels_path: Path, output: Path) -> int:
     report = ["# Benchmark results", "", f"{len(names)} workflows, {len(labels)} labels.", ""]
 
     ours = {(name, rule) for name in names for rule in run_pipeguard(folder / name)}
-    report += table("PipeGuard", labels, ours)
+    report += table(f"PipeGuard {__version__}", labels, ours)
 
     zizmor = find_zizmor()
     if zizmor:
         with ThreadPoolExecutor(max_workers=4) as pool:
             found = list(pool.map(lambda name: run_zizmor(zizmor, folder / name), names))
         theirs = {(name, rule) for name, rules in zip(names, found, strict=True) for rule in rules}
-        report += table("zizmor", labels, theirs)
+        report += table(zizmor_version(zizmor), labels, theirs)
         report += [
             "zizmor's audits define some problems more broadly than PipeGuard's rules, and these "
             "labels follow PipeGuard's definitions, so this is not a ranking of the two tools. "

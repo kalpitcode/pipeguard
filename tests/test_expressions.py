@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from pipeguard.expressions import find, flows, matches, resolve
@@ -66,16 +68,45 @@ def test_find_handles_braces_inside_strings():
 
 
 def test_env_is_followed_through_several_levels():
-    env = {"a": "${{ env.B }}", "b": "x-${{ github.head_ref }}"}
-    assert resolve("env.A", env) == {"github.head_ref"}
+    scopes = [{"b": "x-${{ github.head_ref }}"}, {"a": "${{ env.B }}"}]
+    assert resolve("env.A", scopes) == {"github.head_ref"}
+
+
+def test_env_redefined_from_itself_reads_the_outer_level():
+    scopes = [{"a": "${{ github.head_ref }}"}, {"a": "${{ env.a }}"}, {"a": "${{ env.a }}"}]
+    assert resolve("env.a", scopes) == {"github.head_ref"}
+
+
+def test_inner_env_hides_outer_env():
+    assert resolve("env.a", [{"a": "${{ github.head_ref }}"}, {"a": "fixed"}]) == set()
 
 
 def test_env_cycles_terminate():
-    assert resolve("env.a", {"a": "${{ env.b }}", "b": "${{ env.a }}"}) == set()
+    assert "github.head_ref" not in resolve("env.a", [{"a": "${{ env.b }}", "b": "${{ env.a }}"}])
 
 
 def test_unknown_env_is_kept():
-    assert resolve("env.OTHER", {}) == {"env.other"}
+    assert resolve("env.OTHER", []) == {"env.other"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "${{ " * 50_000,
+        "${{ '}}' " * 50_000,
+        "${{ ' " * 50_000,
+        "${{ } " * 50_000,
+    ],
+)
+def test_hostile_text_is_searched_quickly(text):
+    start = time.perf_counter()
+    find(text)
+    assert time.perf_counter() - start < 2
+
+
+def test_find_survives_a_stray_quote():
+    found = find("${{ it's }} ${{ github.head_ref }}")
+    assert ("${{ github.head_ref }}", " github.head_ref ") in found
 
 
 @pytest.mark.parametrize(

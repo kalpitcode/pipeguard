@@ -75,7 +75,10 @@ If [zizmor](https://github.com/zizmorcore/zizmor) is installed, it is scored on 
 - PG001 checks `run:` and `actions/github-script`. Other actions that run their inputs as code are not covered.
 - Composite actions (`action.yml`) are not scanned.
 - PG003 trusts actions owned by `actions` and `github`, and does not check job container images.
+- PG002 does not question a single job that asks for many write permissions, because it cannot know what the job needs.
 - PG004 decides whether code is executed from a list of common commands, and cannot judge whether an `if:` condition is a real safeguard.
+
+Files over 1 MB are refused.
 
 ## Tests
 
@@ -83,3 +86,7 @@ If [zizmor](https://github.com/zizmorcore/zizmor) is installed, it is scored on 
 pytest
 ruff check .
 ```
+
+## Licence
+
+PipeGuard is released under the [MIT licence](LICENSE). The workflows in `benchmark/workflows` belong to their own projects.

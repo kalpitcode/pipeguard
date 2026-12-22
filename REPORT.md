@@ -41,10 +41,15 @@ PipeGuard therefore parses each expression and works out which values can reach 
 
 The mature scanner zizmor was run on the same files. It raised 10 alarms that these labels count as false, mostly because it warns about any risky trigger, while PG004 requires pull request code to be checked out. It also stayed silent on one labelled problem that the project had told it to ignore. This shows a difference in definitions, not that PipeGuard is better.
 
-## Two blind spots found and fixed
+## Blind spots found and fixed
 
 1. **Workflow inputs.** On GitHub's public starter workflows, zizmor reported a script that pasted in text typed by the person starting the workflow. PipeGuard had missed it. It now reports free-text inputs at low severity, and skips types such as booleans that cannot carry a command.
 2. **Parallel steps.** Labelling a real workflow showed that steps can be grouped under `parallel:`. PipeGuard ignored everything inside such a group. A failing test confirmed it, and one change to how steps are listed fixed it for all four rules.
+3. **Redefined variables.** A variable redefined from itself (`BODY: ${{ env.BODY }}`) hid the dangerous original. Each `env:` level is now searched separately, from the inside out.
+4. **Plain git commands.** Pull request code fetched with `git checkout "$SHA"` went unnoticed. PG004 now recognises git commands that use a pull request's commit, branch or repository address.
+5. **Hostile files.** A 31 KB file of unclosed expressions took 6.6 seconds to search. It now takes about 0.01 seconds, and files over 1 MB are refused.
+
+The last three came from a code review after the evaluation above. The scores did not change after the fixes, so the benchmark would not have revealed them.
 
 ## Limitations
 

@@ -75,13 +75,16 @@ UNTRUSTED: dict[str, set[str]] = {
 }  # fmt: skip
 
 
-def _env(*scopes: Mapping) -> dict[str, str]:
-    """Merge env blocks, outermost first, the way GitHub does."""
-    merged: dict[str, str] = {}
-    for scope in scopes:
-        for name, value in as_map(scope.get("env")).items():
-            merged[name.lower()] = as_text(value)
-    return merged
+# Paths to actions stored in the repository itself.
+_LOCAL = ("./", "$/")
+
+
+def _env(*holders: Mapping) -> list[dict[str, str]]:
+    """The env blocks that apply to a step, outermost first."""
+    return [
+        {name.lower(): as_text(value) for name, value in as_map(holder.get("env")).items()}
+        for holder in holders
+    ]
 
 
 def _action(step: Mapping) -> str:
@@ -218,7 +221,7 @@ def check_unpinned(workflow: Workflow) -> Iterator[Finding]:
         for holder in (job, *workflow.steps(job)):
             uses = as_text(holder.get("uses"))
             target = uses.strip()
-            if not target or target.startswith("./"):
+            if not target or target.startswith(_LOCAL):
                 continue
 
             if target.startswith("docker://"):
@@ -245,7 +248,8 @@ def check_unpinned(workflow: Workflow) -> Iterator[Finding]:
                 message=(
                     f"Third-party code '{target}' is not pinned to a commit. "
                     + (
-                        "Its owner, or someone who compromises them, can move the tag."
+                        "The tag or branch can be moved to different code by its owner, or by "
+                        "someone who compromises them."
                         if is_version
                         else "The reference looks like a branch, so every new commit runs here."
                     )
@@ -263,6 +267,9 @@ _PR_CODE = (
     "github.event.pull_request.head.sha",
     "github.event.pull_request.head.ref",
     "github.event.pull_request.head.repo.full_name",
+    "github.event.pull_request.head.repo.clone_url",
+    "github.event.pull_request.head.repo.html_url",
+    "github.event.pull_request.head.repo.ssh_url",
     "github.event.pull_request.merge_commit_sha",
     "github.event.workflow_run.head_sha",
     "github.event.workflow_run.head_branch",
@@ -288,30 +295,86 @@ _RUNS_CODE = re.compile(
 )
 
 
-def _checks_out_pr(step: Mapping, env: dict[str, str]) -> tuple[Text, int] | None:
-    """If the step fetches PR code, return the value that does it and where it ends."""
+_GIT_COMMAND = re.compile(r"\bgit\b(?:\\\n|[^\n;&|])*")
+_GIT_CHECKOUTS = {"checkout", "switch", "clone", "pull", "merge", "reset", "worktree"}
+_GIT_OPTIONS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree"}
+
+
+def _is_pr_code(expression: str, env: list[dict[str, str]]) -> bool:
+    paths = expressions.resolve(expression, env)
+    return any(expressions.matches(path, pattern) for path in paths for pattern in _PR_CODE)
+
+
+def _git_verb(command: str) -> str:
+    """The subcommand, such as ``checkout`` in ``git -C app checkout main``."""
+    words = iter(command.split()[1:])
+    for word in words:
+        if word in _GIT_OPTIONS_WITH_VALUE:
+            next(words, None)
+        elif not word.startswith("-"):
+            return word
+    return ""
+
+
+def _git_checkout(script: Text, env: list[dict[str, str]]) -> tuple[int, int] | None:
+    """Start and end of a git command that puts pull request code in the working folder."""
+    # Replace each expression with a marker of equal length: \x01 = pull request code.
+    # Operators inside expressions then cannot be mistaken for the end of a command.
+    pieces: list[str] = []
+    position = 0
+    for full, inner in expressions.find(script):
+        start = script.index(full, position)
+        marker = "\x01" if _is_pr_code(inner, env) else "\x02"
+        pieces += [script[position:start], marker * len(full)]
+        position = start + len(full)
+    masked = "".join(pieces) + script[position:]
+
+    defined = {name for scope in env for name in scope}
+    names = [name for name in sorted(defined) if _is_pr_code(f"env.{name}", env)]
+    variables = "|".join(map(re.escape, names))
+    value = re.compile(
+        rf"\x01+|\$(?:env:)?\{{?(?:{variables})\b" if names else r"\x01+", re.IGNORECASE
+    )
+
+    fetched = False
+    for match in _GIT_COMMAND.finditer(masked):
+        command = match.group(0)
+        verb = _git_verb(command)
+        used = value.search(command)
+        if verb == "fetch" and used:
+            fetched = True
+        elif verb in _GIT_CHECKOUTS and used:
+            return match.start(), match.start() + used.end()
+        elif verb in _GIT_CHECKOUTS and fetched and "FETCH_HEAD" in command:
+            return match.span()
+    return None
+
+
+def _checks_out_pr(step: Mapping, env: list[dict[str, str]]) -> tuple[int, str] | None:
+    """If the step fetches PR code, return its line and the script text that follows it."""
     if _action(step) == "actions/checkout":
         options = as_map(step.get("with"))
         for key in ("ref", "repository"):
             value = as_text(options.get(key))
-            paths = set().union(
-                *(expressions.resolve(inner, env) for _, inner in expressions.find(value))
-            )
             if _PULL_REF.search(value) or any(
-                expressions.matches(path, pattern) for path in paths for pattern in _PR_CODE
+                _is_pr_code(inner, env) for _, inner in expressions.find(value)
             ):
-                return value, len(value)
+                return value.line, ""
         return None
+
     script = as_text(step.get("run"))
     match = _SHELL_CHECKOUT.search(script)
-    return (script, match.end()) if match else None
+    span = match.span() if match else _git_checkout(script, env)
+    if not span:
+        return None
+    start, end = span
+    return script.line_of(script[start:end].split("\n")[0]), script[end:]
 
 
 def _executes(step: Mapping) -> bool:
-    return as_text(step.get("uses")).strip().startswith("./") or bool(
+    return as_text(step.get("uses")).strip().startswith(_LOCAL) or bool(
         _RUNS_CODE.search(as_text(step.get("run")))
     )
-
 
 def check_untrusted_checkout(workflow: Workflow) -> Iterator[Finding]:
     triggers = workflow.triggers & _PWN_TRIGGERS
@@ -323,9 +386,8 @@ def check_untrusted_checkout(workflow: Workflow) -> Iterator[Finding]:
             found = _checks_out_pr(step, _env(workflow.root, job, step))
             if not found:
                 continue
-            value, end = found
-            same_script = "run" in step and _RUNS_CODE.search(value[end:])
-            executes = bool(same_script) or any(_executes(later) for later in steps[index + 1 :])
+            line, rest = found
+            executes = bool(_RUNS_CODE.search(rest)) or any(map(_executes, steps[index + 1 :]))
 
             message = (
                 f"Job '{name}' checks out pull request code on {', '.join(sorted(triggers))}, "
@@ -339,12 +401,11 @@ def check_untrusted_checkout(workflow: Workflow) -> Iterator[Finding]:
             if "if" in job or "if" in step:
                 message += " An `if:` condition is present; check that it really blocks outsiders."
 
-            match = _SHELL_CHECKOUT.search(value) if "run" in step else None
             yield Finding(
                 rule="PG004",
                 severity="high" if executes else "medium",
                 path=workflow.path,
-                line=value.line_of(match.group(0)) if match else value.line,
+                line=line,
                 message=message,
                 fix=(
                     "Build and test pull requests with the `pull_request` trigger. Keep privileged "

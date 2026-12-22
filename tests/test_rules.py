@@ -85,6 +85,15 @@ def test_env_pasted_back_through_an_expression_is_unsafe(level):
     assert finding.rule == "PG001"
 
 
+def test_env_redefined_from_itself_is_still_unsafe():
+    source = steps(
+        "- run: echo ${{ env.BODY }}\n  env: {BODY: '${{ env.BODY }}'}",
+        extra="env: {BODY: '${{ github.event.comment.body }}'}\n",
+    )
+    [finding] = check(source)
+    assert (finding.rule, finding.severity) == ("PG001", "high")
+
+
 def test_inner_env_overrides_outer_env():
     source = steps(
         "- run: echo ${{ env.BODY }}\n  env: {BODY: fixed}",
@@ -176,11 +185,17 @@ def test_workflow_wide_write_access_with_several_jobs():
         ("actions/checkout@v4", None),
         ("github/codeql-action/init@v3", None),
         ("./.github/actions/local", None),
+        ("$/.github/actions/local", None),
     ],
 )
 def test_unpinned(uses, severity):
     found = [f.severity for f in check(steps(f"- uses: {uses}", "push"))]
     assert found == ([severity] if severity else [])
+
+
+def test_version_like_reference_is_not_assumed_to_be_a_tag():
+    [finding] = check(steps("- uses: someone/action@2.x", "push"))
+    assert "tag or branch" in finding.message
 
 
 def test_unpinned_reusable_workflow():
@@ -212,6 +227,7 @@ CHECKOUT = """
         ("- run: CI=1 python setup.py", "high"),
         ("- run: cd app && ./build.sh", "high"),
         ("- uses: ./.github/actions/build", "high"),
+        ("- uses: $/.github/actions/build", "high"),
         ("- run: echo done", "medium"),
         ("- run: echo go make npm", "medium"),
         ("", "medium"),
@@ -274,6 +290,51 @@ def test_safe_checkouts(trigger, step):
 def test_other_ways_to_fetch_pull_request_code(trigger, step):
     [finding] = check(steps(step + "\n- run: make", trigger), "PG004")
     assert finding.severity == "high"
+
+
+SHA_ENV = "  env: {SHA: '${{ github.event.pull_request.head.sha }}'}\n"
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        'git fetch origin "$SHA" && git checkout "$SHA"',
+        "git -C app checkout ${SHA}",
+        "git switch --detach $env:SHA",
+        "git fetch origin $SHA && git checkout FETCH_HEAD",
+        "git checkout ${{ github.event.pull_request.head.sha }}",
+        "git clone -b ${{ github.head_ref }} https://example.com/x",
+        "git clone ${{ github.event.pull_request.head.repo.clone_url }}",
+        "git checkout ${{ env.SHA }}",
+    ],
+)
+def test_plain_git_checkout_of_pull_request_code(script):
+    body = f"- run: |\n    {script}\n    npm ci\n{SHA_ENV}"
+    [finding] = check(steps(body, "pull_request_target"), "PG004")
+    assert finding.severity == "high"
+    assert finding.line == 8
+
+
+def test_code_on_the_same_line_as_the_checkout_counts():
+    body = f'- run: git checkout "$SHA" && npm ci\n{SHA_ENV}'
+    [finding] = check(steps(body, "pull_request_target"))
+    assert finding.severity == "high"
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "git checkout main",
+        "git fetch origin $SHA",
+        "git diff $SHA",
+        "git checkout $SHA_OF_BASE",
+        "echo git status; echo $SHA",
+        "echo $SHA",
+    ],
+)
+def test_git_commands_that_do_not_check_out_pull_request_code(script):
+    body = f"- run: |\n    {script}\n    npm ci\n{SHA_ENV}"
+    assert check(steps(body, "pull_request_target"), "PG004") == []
 
 
 def test_shell_checkout_and_execution_in_one_script():

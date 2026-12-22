@@ -2,7 +2,7 @@
 
 24 workflows, 96 labels.
 
-## PipeGuard
+## PipeGuard 0.1.0
 
 | Rule | Correct alarms | False alarms | Misses | Precision | Recall |
 |---|---|---|---|---|---|
@@ -16,7 +16,7 @@ Disagreements with the labels:
 
 - none
 
-## zizmor
+## zizmor 1.33.1
 
 | Rule | Correct alarms | False alarms | Misses | Precision | Recall |
 |---|---|---|---|---|---|

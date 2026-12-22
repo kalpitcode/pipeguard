@@ -14,11 +14,12 @@ A path passed through ``toJSON`` gets a ``.**`` suffix: everything below it leak
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-# Quoted strings are matched as units so that '}}' inside one does not end the expression.
-EXPRESSION = re.compile(r"\$\{\{((?:'[^']*'|[^'])*?)\}\}")
+# The inside of an expression. Quoted strings are matched as units so that '}}' inside
+# one does not end the expression.
+_BODY = re.compile(r"(?:[^'}]|'[^']*'|\}(?!\}))*")
 
 _TOKEN = re.compile(
     r"""\s*(?:
@@ -197,21 +198,44 @@ def flows(expression: str) -> frozenset[str]:
 
 
 def find(text: str) -> list[tuple[str, str]]:
-    """All expressions in ``text`` as (full text including braces, inner text)."""
-    return [(match.group(0), match.group(1)) for match in EXPRESSION.finditer(text)]
+    """All expressions in ``text`` as (full text including braces, inner text).
+
+    The time taken grows in line with the text, even if it is hostile: we stop at the first
+    expression that never closes, and stop respecting quotes once they are unbalanced.
+    """
+    found = []
+    balanced = True
+    start = text.find("${{")
+    while start >= 0:
+        inside = start + 3
+        end = -1
+        if balanced:
+            body = _BODY.match(text, inside)
+            end = body.end() if body and text.startswith("}}", body.end()) else -1
+            balanced = end >= 0
+        if end < 0:
+            end = text.find("}}", inside)
+            if end < 0:
+                break
+        found.append((text[start : end + 2], text[inside:end]))
+        start = text.find("${{", end + 2)
+    return found
 
 
-def resolve(
-    expression: str, env: Mapping[str, str], _seen: frozenset[str] = frozenset()
-) -> set[str]:
-    """Like :func:`flows`, but follows ``env.NAME`` to the value it was defined with."""
+def resolve(expression: str, scopes: Sequence[Mapping[str, str]]) -> set[str]:
+    """Like :func:`flows`, but follows ``env.NAME`` to the value it was defined with.
+
+    ``scopes`` holds the ``env:`` blocks, outermost first. A value can only refer to blocks
+    outside its own, so each step of the search looks further out and always ends.
+    """
     result: set[str] = set()
     for path in flows(expression):
         name = path.removeprefix("env.")
-        if path.startswith("env.") and name in env:
-            if name not in _seen:
-                for _, inner in find(env[name]):
-                    result |= resolve(inner, env, _seen | {name})
+        levels = [i for i, scope in enumerate(scopes) if name in scope]
+        if path.startswith("env.") and levels:
+            level = levels[-1]
+            for _, inner in find(scopes[level][name]):
+                result |= resolve(inner, scopes[:level])
         else:
             result.add(path)
     return result
