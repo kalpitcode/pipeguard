@@ -1,0 +1,17 @@
+# The comment reaches the shell as data in a variable, never as part of the script.
+name: Greet commenter
+on: issue_comment
+
+permissions:
+  issues: write
+
+jobs:
+  greet:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Print the comment
+        env:
+          BODY: ${{ github.event.comment.body }}
+        run: |
+          echo "New comment:"
+          printf '%s\n' "$BODY"

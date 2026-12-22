@@ -1,0 +1,13 @@
+# pull_request gives workflows from forks a read-only token and no secrets.
+name: PR tests
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm ci && npm test

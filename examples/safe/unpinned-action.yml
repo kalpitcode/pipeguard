@@ -1,0 +1,13 @@
+# A full commit hash cannot be moved to different code. (Placeholder organisation and hashes.)
+name: Deploy
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: example-org/build-action@1111111111111111111111111111111111111111 # v2
+      - uses: example-org/deploy-action@2222222222222222222222222222222222222222 # v1

